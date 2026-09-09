@@ -1,20 +1,17 @@
-// SeverityBadge: small, consistent badge used across the dashboard.
 import React from 'react'
 
-type Severity = 'critical' | 'high' | 'medium' | 'low' | string | null | undefined
+const tones: Record<string, string> = {
+  critical: 'border-rose-300/20 bg-rose-300/[0.07] text-rose-300',
+  high: 'border-orange-300/20 bg-orange-300/[0.07] text-orange-300',
+  medium: 'border-amber-300/20 bg-amber-300/[0.07] text-amber-300',
+  low: 'border-emerald-300/20 bg-emerald-300/[0.07] text-emerald-300',
+  unknown: 'border-white/10 bg-white/[0.04] text-slate-400',
+}
 
-export function SeverityBadge({ level }: { level?: Severity }) {
-  const value = (level || 'unknown').toString().toLowerCase()
-  const classes: Record<string, string> = {
-    critical: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
-    high: 'border-orange-500/40 bg-orange-500/10 text-orange-300',
-    medium: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-    low: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
-    unknown: 'border-slate-500/40 bg-slate-500/10 text-slate-300',
-  }
-
+export function SeverityBadge({ level }: { level?: string | null }) {
+  const value = (level || 'unknown').toLowerCase()
   return (
-    <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] ${classes[value] || classes.unknown}`}>
+    <span className={`inline-flex rounded-full border px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] ${tones[value] || tones.unknown}`}>
       {value}
     </span>
   )

@@ -1,53 +1,35 @@
-// RefactorSuggestion: presents an actionable remediation plan with code snippets.
 import React from 'react'
 import { SeverityBadge } from './SeverityBadge'
+import type { Suggestion } from '../lib/types'
 
-export function RefactorSuggestion({ suggestion }: { suggestion: any }) {
+export function RefactorSuggestion({ suggestion, index }: { suggestion: Suggestion; index: number }) {
   return (
-    <article className="overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] shadow-glow backdrop-blur">
-      <div className="h-1 bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-400" />
-      <div className="p-6">
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-400">Remediation Plan</div>
-            <h3 className="mt-2 text-sm font-semibold uppercase tracking-[0.2em] text-white">Security refactor</h3>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <span className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.25em] text-slate-300">
-              Effort: {suggestion.effort || 'low'}
-            </span>
+    <article className="glass rounded-[24px] p-6">
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        <div className="lg:w-[36%]">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="report-meta text-emerald-200/[0.72]">FIX {String(index + 1).padStart(2, '0')}</span>
             <SeverityBadge level={suggestion.severity} />
+            <span className="report-meta uppercase">{suggestion.effort} effort</span>
           </div>
+          <h3 className="mt-4 text-lg font-semibold text-slate-100">Why it matters</h3>
+          <p className="mt-3 text-sm leading-7 text-slate-400">{suggestion.why}</p>
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="space-y-4">
-            <div>
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.25em] text-slate-500">The vulnerability</div>
-              <div className="border-l-2 border-rose-400/60 pl-3 text-sm leading-relaxed text-slate-200">{suggestion.why}</div>
-            </div>
-            <div>
-              <div className="mb-2 text-[10px] font-semibold uppercase tracking-[0.25em] text-slate-500">The fix</div>
-              <div className="border-l-2 border-emerald-400/60 pl-3 text-sm leading-relaxed text-slate-200">{suggestion.fix}</div>
-            </div>
-          </div>
+        <div className="border-white/[0.07] lg:w-[64%] lg:border-l lg:pl-6">
+          <div className="eyebrow">Recommended change</div>
+          <p className="mt-3 text-base leading-7 text-slate-200">{suggestion.fix}</p>
 
           {suggestion.code_snippet && (
-            <pre className="overflow-x-auto rounded-2xl border border-white/10 bg-slate-950/70 p-4 text-xs leading-relaxed text-cyan-200">
-              <code>{suggestion.code_snippet}</code>
-            </pre>
+            <pre className="mt-5 overflow-x-auto rounded-xl border border-white/[0.06] bg-black/30 p-4 text-[12px] leading-6 text-emerald-100/80"><code>{suggestion.code_snippet}</code></pre>
+          )}
+
+          {suggestion.files?.length > 0 && (
+            <div className="mt-5 flex flex-wrap gap-2">
+              {suggestion.files.map((file) => <span key={file} className="report-tag">{file}</span>)}
+            </div>
           )}
         </div>
-
-        {Array.isArray(suggestion.files) && suggestion.files.length > 0 && (
-          <div className="mt-4 flex flex-wrap gap-2">
-            {suggestion.files.map((file: string) => (
-              <span key={file} className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-300">
-                {file}
-              </span>
-            ))}
-          </div>
-        )}
       </div>
     </article>
   )

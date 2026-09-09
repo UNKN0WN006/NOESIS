@@ -1,47 +1,41 @@
-// FileInspector: sortable file risk index with quick severity badges.
 import React, { useMemo, useState } from 'react'
 import { SeverityBadge } from './SeverityBadge'
+import type { FileRisk } from '../lib/types'
 
-export function FileInspector({ files = [] }: { files: any[] }) {
-  const [sortAsc, setSortAsc] = useState(false)
-
-  const sorted = useMemo(() => {
-    return [...files].sort((left, right) => (sortAsc ? left.risk_score - right.risk_score : right.risk_score - left.risk_score))
-  }, [files, sortAsc])
+export function FileInspector({ files = [] }: { files?: FileRisk[] }) {
+  const [ascending, setAscending] = useState(false)
+  const sorted = useMemo(
+    () => [...files].sort((a, b) => ascending ? a.risk_score - b.risk_score : b.risk_score - a.risk_score),
+    [files, ascending]
+  )
 
   return (
-    <section className="rounded-3xl border border-white/10 bg-white/[0.03] p-6 shadow-glow backdrop-blur">
-      <div className="mb-4 flex items-center justify-between gap-4">
-        <div className="text-xs font-semibold uppercase tracking-[0.3em] text-slate-400">File Risk Index</div>
-        <button
-          type="button"
-          onClick={() => setSortAsc((value) => !value)}
-          className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.25em] text-slate-300"
-        >
-          Sort {sortAsc ? 'High → Low' : 'Low → High'}
+    <section className="glass rounded-[26px] p-7">
+      <div className="mb-6 flex items-center justify-between gap-4">
+        <div>
+          <div className="eyebrow">File risk index</div>
+          <p className="mt-3 text-sm text-slate-400">Highest-signal files in the current analysis.</p>
+        </div>
+        <button className="button-quiet py-2.5" onClick={() => setAscending(!ascending)}>
+          {ascending ? 'highest first' : 'lowest first'} ↕
         </button>
       </div>
-      <div className="space-y-3">
+
+      <div className="overflow-hidden rounded-2xl border border-white/[0.06]">
         {sorted.map((file) => (
-          <div key={file.path} className="flex flex-col justify-between gap-4 rounded-2xl border border-white/10 bg-slate-950/55 p-4 sm:flex-row sm:items-center">
-            <div className="flex items-start gap-4">
-              <div className={`w-14 shrink-0 text-center text-2xl font-black ${file.risk_score >= 80 ? 'text-rose-300' : file.risk_score >= 60 ? 'text-orange-300' : 'text-amber-300'}`}>
-                {file.risk_score}
-              </div>
-              <div>
-                <div className="font-mono text-sm font-semibold text-white">{file.path}</div>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {file.issues.map((issue: string) => (
-                    <span key={issue} className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-xs text-slate-300">
-                      {issue}
-                    </span>
-                  ))}
-                </div>
-              </div>
+          <div key={file.path} className="grid gap-4 border-b border-white/[0.05] bg-black/10 p-5 last:border-0 md:grid-cols-[64px_1fr_auto] md:items-center">
+            <div className="font-mono text-[32px] font-semibold leading-none text-slate-200">{file.risk_score}</div>
+            <div className="min-w-0">
+              <div className="report-path">{file.path}</div>
+              <div className="mt-2 text-sm text-slate-500">{file.issues.join(' · ') || 'No specific issue label'}</div>
             </div>
-            <SeverityBadge level={file.severity} />
+            <div className="flex items-center gap-3">
+              {file.language && <span className="report-meta uppercase">{file.language}</span>}
+              <SeverityBadge level={file.severity} />
+            </div>
           </div>
         ))}
+        {sorted.length === 0 && <div className="empty-note">No file-level risk records are available.</div>}
       </div>
     </section>
   )
