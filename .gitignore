@@ -46,3 +46,6 @@ htmlcov/
 *.tmp
 *.temp
 docs/
+
+# Local analysis/session exports
+bob-exports/
