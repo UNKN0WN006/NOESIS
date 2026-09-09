@@ -1,59 +1,60 @@
-"""
-Core analysis engine: converts repository metadata into security insights.
-Implements deterministic heuristic analysis over repository structure.
-"""
+"""Deterministic repository and source-assisted security analysis."""
 
 import logging
-from typing import Dict, Any, List, Tuple
-from datetime import datetime
+from typing import Any, Dict, List, Tuple
 
 try:
     from .schemas import (
-        ArchitectureComponent, EntryPoint, DataFlow, PrivilegeIssue,
-        RefactorSuggestion, FileRisk, RiskLevel, ScoreBreakdown
+        ArchitectureComponent, AttackPath, CoverageSummary, DataFlow, EntryPoint,
+        FileMetric, FileRisk, PrivilegeIssue, RefactorSuggestion, RiskLevel,
+        ScoreBreakdown, SourceEvidence, TopologyEdge, TopologyNode,
     )
+    from .source_intelligence import inspect_sources
 except ImportError:
     from schemas import (
-        ArchitectureComponent, EntryPoint, DataFlow, PrivilegeIssue,
-        RefactorSuggestion, FileRisk, RiskLevel, ScoreBreakdown
+        ArchitectureComponent, AttackPath, CoverageSummary, DataFlow, EntryPoint,
+        FileMetric, FileRisk, PrivilegeIssue, RefactorSuggestion, RiskLevel,
+        ScoreBreakdown, SourceEvidence, TopologyEdge, TopologyNode,
     )
+    from source_intelligence import inspect_sources
 
 logger = logging.getLogger(__name__)
 
+SOURCE_EXTENSIONS = (
+    '.py', '.js', '.jsx', '.ts', '.tsx', '.java', '.go', '.rs', '.cpp', '.c',
+    '.cs', '.php', '.rb', '.sql', '.kt', '.swift',
+)
 IGNORED_EXTENSIONS = {
-    '.md', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.ico', '.pdf', '.txt',
-    '.map', '.lock', '.css', '.scss', '.sass', '.less', '.html',
+    '.md', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.ico', '.pdf',
+    '.txt', '.map', '.lock', '.css', '.scss', '.sass', '.less', '.html',
 }
-
 IGNORED_FILENAMES = {
     'package.json', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml',
     'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json',
-    'vite.config.js', 'vite.config.ts',
-    'eslint.config.js', 'eslint.config.ts',
+    'vite.config.js', 'vite.config.ts', 'eslint.config.js', 'eslint.config.ts',
 }
 
 
 class AnalysisEngine:
-    """
-    Analyzes repository structure to identify security risks.
-    
-    Strategy:
-    1. Map components from directory structure and file naming patterns
-    2. Identify entry points (public routes, handlers)
-    3. Infer data flows from component relationships
-    4. Detect privilege boundary violations and auth gaps
-    5. Score each risk factor and generate remediation suggestions
-    6. Rank files by risk profile
-    """
-    
+    """Map structure, inspect selected source, and build an explainable report."""
+
     def __init__(self, repo_snapshot: Dict[str, Any]):
         self.repo = repo_snapshot
+        self.source = inspect_sources(repo_snapshot)
+        self.source_profiles: Dict[str, Dict[str, Any]] = self.source['profiles']
+
         self.components: List[ArchitectureComponent] = []
         self.entry_points: List[EntryPoint] = []
         self.data_flows: List[DataFlow] = []
         self.privilege_issues: List[PrivilegeIssue] = []
         self.suggestions: List[RefactorSuggestion] = []
         self.file_risks: List[FileRisk] = []
+        self.file_metrics: List[FileMetric] = []
+        self.topology_nodes: List[TopologyNode] = []
+        self.topology_edges: List[TopologyEdge] = []
+        self.source_evidence: List[SourceEvidence] = []
+        self.attack_paths: List[AttackPath] = []
+        self.coverage = CoverageSummary()
         self.score_breakdown = ScoreBreakdown(
             authentication=50,
             authorization=50,
@@ -61,27 +62,27 @@ class AnalysisEngine:
             data_exposure=50,
             dependency_risk=50,
         )
-    
+
     def run_analysis(self) -> Dict[str, Any]:
-        """Execute complete analysis pipeline."""
-        logger.info("Starting analysis pipeline")
-        
+        logger.info('Starting source-assisted analysis pipeline')
+        self._materialize_source_intelligence()
         self._map_architecture()
         self._identify_entry_points()
         self._trace_data_flows()
         self._detect_privilege_issues()
         self._generate_suggestions()
         self._score_files()
-        self._compute_risk_scores()
-        
-        logger.info("Analysis complete")
+        self._build_file_metrics()
+        self._build_topology()
+        logger.info('Analysis complete')
         return self.to_dict()
-    
+
+    def _materialize_source_intelligence(self):
+        self.source_evidence = [SourceEvidence(**item) for item in self.source['evidence']]
+        self.attack_paths = [AttackPath(**item) for item in self.source['attack_paths']]
+
     def _map_architecture(self):
-        """Infer architecture from repository structure."""
-        components_dict = self.repo.get('components', {})
-        
-        # Known component archetypes with risk defaults
+        components = self.repo.get('components', {})
         archetypes = {
             'auth': ('Authentication & Authorization', RiskLevel.CRITICAL),
             'database': ('Data Access & Persistence', RiskLevel.CRITICAL),
@@ -89,360 +90,441 @@ class AnalysisEngine:
             'admin': ('Admin Panel & Management', RiskLevel.CRITICAL),
             'ui': ('UI/Frontend Client', RiskLevel.MEDIUM),
             'external': ('External Integrations', RiskLevel.HIGH),
+            'core': ('Core Application Logic', RiskLevel.MEDIUM),
         }
-        
-        for component_type, files in components_dict.items():
+        has_auth = bool(components.get('auth'))
+
+        for role, files in components.items():
             if not files:
                 continue
-            
-            archetype_name, default_risk = archetypes.get(
-                component_type,
-                (component_type.title(), RiskLevel.MEDIUM)
-            )
-            
-            # If no auth component detected and this is API/DB, escalate risk
-            has_auth = any('auth' in c.name.lower() for c in self.components)
-            if component_type in ['api', 'database'] and not has_auth:
-                default_risk = RiskLevel.CRITICAL
-            
-            comp = ArchitectureComponent(
-                name=component_type,
-                files=files[:10],  # Limit to first 10 for clarity
-                desc=archetype_name,
-                risk_level=default_risk,
-                external_interface=(component_type in ['api', 'admin', 'external']),
-            )
-            self.components.append(comp)
-    
-    def _identify_entry_points(self):
-        """Extract external-facing access routes."""
-        candidates = self.repo.get('entry_point_candidates', [])
-        
-        # Heuristic entry point patterns
-        patterns = {
-            'routes': ('route', 'router', 'endpoint'),
-            'http': ('http', 'get', 'post', 'put', 'delete', 'api'),
-            'cli': ('cli', 'command', 'main', '__main__'),
-            'webhook': ('webhook', 'callback', 'hook'),
-        }
-        
-        auth_patterns = {
-            'jwt': ('jwt', 'token', 'bearer'),
-            'cookie': ('cookie', 'session'),
-            'basic': ('basic', 'auth'),
-            'oauth': ('oauth', 'oidc'),
-        }
-        
-        for candidate in candidates:
-            if self._should_skip_file(candidate):
-                continue
-
-            candidate_lower = candidate.lower()
-            
-            # Determine entry point type
-            entry_type = 'http'
-            for ep_type, keywords in patterns.items():
-                if any(kw in candidate_lower for kw in keywords):
-                    entry_type = ep_type
-                    break
-            
-            # Detect auth method (default: none = HIGH risk)
-            auth_method = None
-            for auth_type, keywords in auth_patterns.items():
-                if any(kw in candidate_lower for kw in keywords):
-                    auth_method = auth_type
-                    break
-            
-            risk = RiskLevel.CRITICAL if auth_method is None else RiskLevel.MEDIUM
-            
-            ep = EntryPoint(
-                path=candidate,
-                handler=candidate.split('/')[-1].replace('.py', '').replace('.js', ''),
-                auth_method=auth_method,
+            desc, risk = archetypes.get(role, (role.title(), RiskLevel.MEDIUM))
+            if role == 'api' and not has_auth:
+                risk = RiskLevel.HIGH
+            self.components.append(ArchitectureComponent(
+                name=role,
+                files=files[:16],
+                desc=desc,
                 risk_level=risk,
-                input_types=['string', 'json'] if 'api' in entry_type else [],
-            )
-            self.entry_points.append(ep)
-        
-        # If no entry points found but has API component, mark as risk
-        if not self.entry_points and any('api' in c.name.lower() for c in self.components):
-            logger.warning("API component detected but no entry points identified")
-            self.score_breakdown.authentication = 75
-            self.score_breakdown.authorization = 80
-    
+                external_interface=role in {'api', 'admin', 'external'},
+            ))
+
+    def _identify_entry_points(self):
+        candidates = list(self.repo.get('entry_point_candidates', []))
+        source_route_files = [path for path, profile in self.source_profiles.items() if profile['routes']]
+        ordered = list(dict.fromkeys(candidates + source_route_files))
+
+        for path in ordered:
+            if self._should_skip_file(path):
+                continue
+            profile = self.source_profiles.get(path)
+            auth = self._auth_method(profile) if profile else self._auth_from_path(path)
+            risk = RiskLevel.LOW if auth else RiskLevel.MEDIUM
+            handler = path.rsplit('/', 1)[-1].rsplit('.', 1)[0]
+            inputs = ['http'] if (profile and profile['routes']) or '/api/' in path.lower() else []
+            self.entry_points.append(EntryPoint(
+                path=path,
+                handler=handler,
+                auth_method=auth,
+                risk_level=risk,
+                input_types=inputs,
+            ))
+
+        if not self.entry_points and any(component.name == 'api' for component in self.components):
+            logger.warning('API component detected but no entry point was identified')
+
     def _trace_data_flows(self):
-        """Map input-to-storage data flows."""
-        # Simple heuristic: API → Database is a critical flow
+        # Source-assisted paths take precedence because they use resolved local imports.
+        for path in self.attack_paths:
+            if not path.sink or len(path.steps) < 1:
+                continue
+            self.data_flows.append(DataFlow(
+                source=path.entry_file,
+                sink=path.sink,
+                validation_present=path.validation_observed,
+                risk_level=path.severity,
+                intermediate_steps=path.steps[1:-1],
+            ))
+
+        if self.data_flows or self.source_profiles:
+            return
+
+        # Structural fallback for repositories where source blobs were unavailable.
         api_files = [f for c in self.components if c.name == 'api' for f in c.files]
         db_files = [f for c in self.components if c.name == 'database' for f in c.files]
-        critical_files = self.repo.get('critical_files', [])
-        
-        if api_files and db_files:
-            for api_file in api_files[:3]:
-                for db_file in db_files[:3]:
-                    # Heuristic: validation presence in file path
-                    has_validation = any(
-                        kw in api_file.lower()
-                        for kw in ['validate', 'check', 'sanitize', 'schema']
-                    )
-                    
-                    risk = RiskLevel.LOW if has_validation else RiskLevel.CRITICAL
-                    
-                    flow = DataFlow(
-                        source=api_file,
-                        sink=db_file,
-                        validation_present=has_validation,
-                        risk_level=risk,
-                        intermediate_steps=[],
-                    )
-                    self.data_flows.append(flow)
-        
-        # Check for critical file flows
-        for crit_file in critical_files[:3]:
-            if self._should_skip_file(crit_file):
-                continue
-
-            if 'db' in crit_file.lower() or 'query' in crit_file.lower():
-                flow = DataFlow(
-                    source='external_input',
-                    sink=crit_file,
+        for api_file in api_files[:3]:
+            for db_file in db_files[:2]:
+                self.data_flows.append(DataFlow(
+                    source=api_file,
+                    sink=db_file,
                     validation_present=False,
-                    risk_level=RiskLevel.CRITICAL,
-                )
-                self.data_flows.append(flow)
-    
+                    risk_level=RiskLevel.HIGH,
+                    intermediate_steps=[],
+                ))
+
     def _detect_privilege_issues(self):
-        """Identify authorization boundary violations."""
-        # Common privilege escalation patterns
-        issues = []
-        
-        # Issue 1: Missing authentication on entry points
-        unauthenticated = [ep for ep in self.entry_points if ep.auth_method is None]
-        if unauthenticated:
-            issue = PrivilegeIssue(
+        issues: List[PrivilegeIssue] = []
+        reviewed_without_auth = [
+            path for path in self.attack_paths
+            if not path.auth_observed and path.entry_file in self.source_profiles
+        ]
+        if reviewed_without_auth:
+            issues.append(PrivilegeIssue(
                 component='entry_points',
-                issue=f'{len(unauthenticated)} entry points lack authentication',
-                severity=RiskLevel.CRITICAL,
-                rationale='Unauthenticated access to public endpoints enables privilege escalation and unauthorized data access.',
-                affected_entry_points=[ep.path for ep in unauthenticated],
+                issue=f'Authentication signal not observed in {len(reviewed_without_auth)} inspected entry files',
+                severity=RiskLevel.MEDIUM,
+                rationale='The selected entry files were inspected directly. Middleware may still be applied elsewhere, so this remains a review target rather than a confirmed bypass.',
+                affected_entry_points=[item.entry_file for item in reviewed_without_auth[:12]],
                 remediation_effort='low',
-            )
-            issues.append(issue)
-        
-        # Issue 2: Admin component without consistent checks
-        admin_comps = [c for c in self.components if 'admin' in c.name.lower()]
-        if admin_comps and any(ep.auth_method != 'jwt' for ep in self.entry_points):
-            issue = PrivilegeIssue(
-                component='admin',
-                issue='Admin interface uses non-standard authentication',
+            ))
+
+        dangerous = [item for item in self.source_evidence if item.category == 'dangerous']
+        if dangerous:
+            issues.append(PrivilegeIssue(
+                component='source_execution',
+                issue=f'{len(dangerous)} high-risk execution/deserialization signals observed in source',
                 severity=RiskLevel.HIGH,
-                rationale='Inconsistent authentication across admin endpoints may allow attackers to bypass access controls.',
+                rationale='These constructs can become high-impact sinks when user-controlled data reaches them. Review the surrounding data origin and restrictions.',
+                affected_entry_points=sorted({item.path for item in dangerous})[:12],
                 remediation_effort='medium',
-            )
-            issues.append(issue)
-        
-        # Issue 3: Data access without validation
-        unvalidated_flows = [f for f in self.data_flows if not f.validation_present]
-        if len(unvalidated_flows) > len(self.data_flows) / 2:
-            issue = PrivilegeIssue(
-                component='data_access',
-                issue='Majority of data flows lack input validation',
+            ))
+
+        secrets = [item for item in self.source_evidence if item.category == 'secret']
+        if secrets:
+            issues.append(PrivilegeIssue(
+                component='configuration',
+                issue=f'{len(secrets)} credential-like literals observed in inspected source',
                 severity=RiskLevel.CRITICAL,
-                rationale='Unvalidated inputs can be exploited for SQL injection, command injection, or other code execution attacks.',
-                remediation_effort='high',
-            )
-            issues.append(issue)
-        
+                rationale='The displayed evidence is redacted. Rotate any real exposed credential and move secrets into an appropriate secret store or environment configuration.',
+                affected_entry_points=sorted({item.path for item in secrets})[:12],
+                remediation_effort='medium',
+            ))
+
+        weak_paths = [p for p in self.attack_paths if p.sink and not p.validation_observed]
+        if weak_paths:
+            issues.append(PrivilegeIssue(
+                component='data_flow',
+                issue=f'Validation signal not observed on {len(weak_paths)} source-assisted entry-to-sink paths',
+                severity=RiskLevel.HIGH,
+                rationale='NOESIS inspected the entry files and resolved local imports toward sensitive sinks. Validation may exist deeper in the call chain, so verify these paths before treating them as exploitable.',
+                affected_entry_points=[p.entry_file for p in weak_paths[:12]],
+                remediation_effort='medium',
+            ))
+
         self.privilege_issues = issues
-    
+
     def _generate_suggestions(self):
-        """Create prioritized remediation recommendations."""
-        suggestions = []
-        
-        # Suggestion 1: Add authentication
-        if any(ep.auth_method is None for ep in self.entry_points):
-            sugg = RefactorSuggestion(
-                reason='Unauthenticated entry points expose the application to unauthorized access',
-                recommendation='Apply authentication middleware to all public routes; use JWT tokens or OAuth2',
-                impacted_files=[ep.path for ep in self.entry_points if ep.auth_method is None],
-                code_example='@app.get("/api/data")\n@require_auth\ndef get_data(token: str = Header()): ...',
-                severity=RiskLevel.CRITICAL,
-                effort='low',
-            )
-            suggestions.append(sugg)
-        
-        # Suggestion 2: Add input validation
-        if any(not f.validation_present for f in self.data_flows):
-            sugg = RefactorSuggestion(
-                reason='Unvalidated input flows create SQL injection and command injection vectors',
-                recommendation='Implement parameterized queries and schema validation at controller boundaries',
-                impacted_files=list(set(f.source for f in self.data_flows if not f.validation_present)),
-                code_example='# Use ORM:\ndb.session.execute(select(User).where(User.id == int(user_id)))\n# NOT string interpolation',
+        suggestions: List[RefactorSuggestion] = []
+        secrets = sorted({item.path for item in self.source_evidence if item.category == 'secret'})
+        dangerous = sorted({item.path for item in self.source_evidence if item.category == 'dangerous'})
+        no_auth = sorted({p.entry_file for p in self.attack_paths if not p.auth_observed})
+        no_validation = sorted({p.entry_file for p in self.attack_paths if p.sink and not p.validation_observed})
+
+        if secrets:
+            suggestions.append(RefactorSuggestion(
+                reason='Credential-like string literals were observed in inspected source',
+                recommendation='Confirm whether the literals are real credentials, rotate exposed values, and load secrets from an environment or secret manager',
+                impacted_files=secrets,
+                code_example='token = os.getenv("SERVICE_TOKEN")',
                 severity=RiskLevel.CRITICAL,
                 effort='medium',
-            )
-            suggestions.append(sugg)
-        
-        # Suggestion 3: Fix privilege issues
-        if self.privilege_issues:
-            critical_issues = [p for p in self.privilege_issues if p.severity == RiskLevel.CRITICAL]
-            if critical_issues:
-                sugg = RefactorSuggestion(
-                    reason=f'{len(critical_issues)} critical privilege issues detected',
-                    recommendation='Implement role-based access control (RBAC) with consistent enforcement across all sensitive operations',
-                    impacted_files=[],
-                    code_example='@app.post("/admin/users")\n@require_role("admin")\ndef create_user(): ...',
-                    severity=RiskLevel.CRITICAL,
-                    effort='high',
-                )
-                suggestions.append(sugg)
-        
-        self.suggestions = suggestions
-    
-    def _score_files(self):
-        """Rank individual files by risk profile."""
-        file_scores: Dict[str, Tuple[int, List[str]]] = {}
-        
-        # Collect all files
-        all_files = set()
-        for f_list in self.repo.get('components', {}).values():
-            all_files.update(f_list)
-        for f in self.repo.get('critical_files', []):
-            all_files.add(f)
-        for ep in self.entry_points:
-            all_files.add(ep.path)
-        
-        for file_path in all_files:
-            if self._should_skip_file(file_path):
-                continue
+            ))
+        if dangerous:
+            suggestions.append(RefactorSuggestion(
+                reason='Execution or unsafe deserialization primitives were observed in source',
+                recommendation='Trace all inputs reaching these sinks and replace dynamic execution/deserialization with constrained APIs where possible',
+                impacted_files=dangerous,
+                code_example='subprocess.run(["tool", safe_arg], check=True)',
+                severity=RiskLevel.HIGH,
+                effort='medium',
+            ))
+        if no_auth:
+            suggestions.append(RefactorSuggestion(
+                reason='Authentication guards were not observed in some inspected entry files',
+                recommendation='Verify router/application middleware first; where protection is actually missing, apply one shared authentication guard at the boundary',
+                impacted_files=no_auth,
+                code_example='@router.get("/account")\n@require_auth\ndef account(): ...',
+                severity=RiskLevel.MEDIUM,
+                effort='low',
+            ))
+        if no_validation:
+            suggestions.append(RefactorSuggestion(
+                reason='Validation signals were not observed before one or more sensitive source-assisted sinks',
+                recommendation='Validate structured input at the request boundary and keep parameterization/escaping at the sink',
+                impacted_files=no_validation,
+                code_example='payload = RequestModel.model_validate(body)',
+                severity=RiskLevel.HIGH,
+                effort='medium',
+            ))
+        self.suggestions = suggestions[:8]
 
-            score = 20  # baseline
-            issues = []
-            
-            file_lower = file_path.lower()
-            
-            # Risk factors
-            if any(kw in file_lower for kw in ['admin', 'auth', 'permission']):
-                score += 25
-                issues.append('Sensitive administrative or auth-related file')
-            
-            if any(kw in file_lower for kw in ['db', 'query', 'sql', 'migration']):
-                score += 30
-                issues.append('Data access layer — high impact if compromised')
-                
-                # Extra penalty if no validation in flows
-                if any(not f.validation_present for f in self.data_flows):
-                    score += 20
-                    issues.append('Unvalidated data flows detected')
-            
-            if any(kw in file_lower for kw in ['secret', 'credential', 'token', 'key', 'password']):
-                score += 40
-                issues.append('Credential storage — critical exposure risk')
-            
-            if file_path in self.repo.get('entry_point_candidates', []):
-                score += 20
-                if not any(ep.path == file_path and ep.auth_method for ep in self.entry_points):
-                    score += 15
-                    issues.append('Unauthenticated entry point')
-            
-            score = min(score, 100)
-            
-            # Determine severity
-            if score >= 80:
-                severity = RiskLevel.CRITICAL
-            elif score >= 60:
-                severity = RiskLevel.HIGH
-            elif score >= 40:
-                severity = RiskLevel.MEDIUM
-            else:
-                severity = RiskLevel.LOW
-            
-            file_scores[file_path] = (score, issues, severity)
-        
-        # Create FileRisk objects for top 10 riskiest files
+    def _score_files(self):
+        all_files = set()
+        for files in self.repo.get('components', {}).values():
+            all_files.update(files)
+        all_files.update(self.repo.get('critical_files', []))
+        all_files.update(self.source_profiles)
+        all_files.update(ep.path for ep in self.entry_points)
+
+        path_scores = {path.entry_file: path.risk_score for path in self.attack_paths}
+        evidence_by_path: Dict[str, List[SourceEvidence]] = {}
+        for item in self.source_evidence:
+            evidence_by_path.setdefault(item.path, []).append(item)
+
+        scored: List[Tuple[str, int, List[str], RiskLevel]] = []
+        for path in all_files:
+            if self._should_skip_file(path):
+                continue
+            score = 18
+            issues: List[str] = []
+            lower = path.lower()
+
+            if any(word in lower for word in ('admin', 'auth', 'permission')):
+                score += 14
+            if any(word in lower for word in ('db', 'query', 'sql', 'migration')):
+                score += 18
+            if path in self.repo.get('entry_point_candidates', []):
+                score += 10
+
+            categories = {item.category for item in evidence_by_path.get(path, [])}
+            if 'secret' in categories:
+                score += 45; issues.append('Credential-like literal observed in source')
+            if 'dangerous' in categories:
+                score += 34; issues.append('Execution/deserialization sink observed in source')
+            if 'database' in categories:
+                score += 16; issues.append('Database operation observed in source')
+            if 'external' in categories:
+                score += 10; issues.append('Outbound network operation observed in source')
+            if 'route' in categories:
+                score += 9; issues.append('HTTP route observed in source')
+            if 'auth' in categories:
+                score -= 5
+            if 'validation' in categories:
+                score -= 4
+
+            if path in path_scores:
+                score = max(score, path_scores[path])
+                issues.append('Source-assisted entry path reaches a sensitive sink' if any(p.entry_file == path and p.sink for p in self.attack_paths) else 'Source-assisted entry path reviewed')
+
+            score = max(0, min(score, 100))
+            severity = self._severity_for_score(score)
+            scored.append((path, score, list(dict.fromkeys(issues))[:5], severity))
+
+        scored.sort(key=lambda row: row[1], reverse=True)
         self.file_risks = [
-            FileRisk(
-                path=path,
-                risk_score=score,
-                issues=issues,
-                severity=severity,
-                language=self._detect_language(path),
-            )
-            for path, (score, issues, severity) in sorted(
-                file_scores.items(),
-                key=lambda x: x[1][0],
-                reverse=True
-            )[:10]
+            FileRisk(path=path, risk_score=score, issues=issues, severity=severity, language=self._detect_language(path))
+            for path, score, issues, severity in scored[:40]
         ]
-    
-    def _detect_language(self, file_path: str) -> str:
-        """Infer programming language from file extension."""
-        ext_map = {
-            '.py': 'Python',
-            '.js': 'JavaScript',
-            '.ts': 'TypeScript',
-            '.java': 'Java',
-            '.go': 'Go',
-            '.rs': 'Rust',
-            '.cpp': 'C++',
-            '.c': 'C',
-            '.cs': 'C#',
-            '.rb': 'Ruby',
-            '.php': 'PHP',
+
+    def _build_file_metrics(self):
+        risks = {item.path: item for item in self.file_risks}
+        component_by_path: Dict[str, str] = {}
+        for component, paths in self.repo.get('components', {}).items():
+            for path in paths:
+                component_by_path.setdefault(path, component)
+
+        metrics: List[FileMetric] = []
+        source_count = 0
+        bytes_indexed = 0
+        for item in self.repo.get('files', []):
+            path = item.get('path', '')
+            if self._should_skip_file(path) or not path.lower().endswith(SOURCE_EXTENSIONS):
+                continue
+            source_count += 1
+            size = max(int(item.get('size') or 0), 0)
+            bytes_indexed += size
+            risk = risks.get(path)
+            profile = self.source_profiles.get(path)
+            metrics.append(FileMetric(
+                path=path,
+                size_bytes=size,
+                estimated_loc=max(1, round(size / 38)) if size else 0,
+                exact_loc=profile['exact_loc'] if profile else None,
+                source_analyzed=profile is not None,
+                import_count=len(profile['resolved_imports']) if profile else 0,
+                evidence_count=len(profile['evidence']) if profile else 0,
+                language=self._detect_language(path),
+                component=component_by_path.get(path, 'core'),
+                risk_score=risk.risk_score if risk else 18,
+                severity=risk.severity if risk else RiskLevel.LOW,
+                issues=risk.issues if risk else [],
+            ))
+
+        metrics.sort(key=lambda item: (item.risk_score, item.evidence_count, item.size_bytes), reverse=True)
+        self.file_metrics = metrics[:160]
+        self.coverage = CoverageSummary(
+            files_indexed=len(self.repo.get('files', [])),
+            source_files_indexed=source_count,
+            bytes_indexed=bytes_indexed,
+            tree_truncated=bool(self.repo.get('tree_truncated')),
+            source_files_analyzed=self.source['files_analyzed'],
+            source_bytes_analyzed=self.source['bytes_analyzed'],
+            source_lines_analyzed=self.source['lines_analyzed'],
+            evidence_signals=len(self.source_evidence),
+            source_fetch_failures=int(self.repo.get('source_fetch_failures') or 0),
+            evidence_mode='source-assisted + repository structure + GitHub tree metadata' if self.source_profiles else 'repository structure + GitHub tree metadata',
+        )
+
+    def _build_topology(self):
+        repo_name = self.repo.get('repo') or 'repository'
+        overall = self._overall_structural_risk()
+        nodes: List[TopologyNode] = [TopologyNode(
+            id='repo:core', label=repo_name, kind='core', size_bytes=self.coverage.bytes_indexed,
+            risk_score=overall, severity=self._severity_for_score(overall), blast_radius=100,
+            source_analyzed=bool(self.source_profiles), evidence_count=len(self.source_evidence),
+        )]
+        edges: List[TopologyEdge] = []
+
+        by_component: Dict[str, List[FileMetric]] = {}
+        for metric in self.file_metrics:
+            by_component.setdefault(metric.component, []).append(metric)
+
+        important_paths = {step for path in self.attack_paths for step in path.steps}
+        important_paths.update(source for source, target in self.source['import_edges'])
+        important_paths.update(target for source, target in self.source['import_edges'])
+
+        component_order = sorted(
+            by_component.items(),
+            key=lambda pair: max((f.risk_score for f in pair[1]), default=0) + min(sum(f.size_bytes for f in pair[1]) / 50000, 20),
+            reverse=True,
+        )[:9]
+
+        included = set()
+        for component, files in component_order:
+            component_id = f'component:{component}'
+            component_size = sum(file.size_bytes for file in files)
+            component_risk = max((file.risk_score for file in files), default=18)
+            component_evidence = sum(file.evidence_count for file in files)
+            nodes.append(TopologyNode(
+                id=component_id, label=component, kind='component', component=component,
+                size_bytes=component_size, risk_score=component_risk,
+                severity=self._severity_for_score(component_risk),
+                blast_radius=min(95, 28 + len(files) * 3 + component_risk // 3),
+                source_analyzed=any(file.source_analyzed for file in files),
+                evidence_count=component_evidence,
+            ))
+            edges.append(TopologyEdge(source='repo:core', target=component_id, relation='contains', severity=self._severity_for_score(component_risk)))
+
+            ranked = sorted(
+                files,
+                key=lambda file: (file.path in important_paths, file.source_analyzed, file.risk_score, file.evidence_count, file.size_bytes),
+                reverse=True,
+            )[:9]
+            for metric in ranked:
+                included.add(metric.path)
+                nodes.append(TopologyNode(
+                    id=f'file:{metric.path}', label=metric.path.rsplit('/', 1)[-1], kind='file',
+                    component=component, path=metric.path, size_bytes=metric.size_bytes,
+                    risk_score=metric.risk_score, severity=metric.severity,
+                    blast_radius=min(100, 12 + metric.risk_score // 2 + metric.import_count * 3 + min(metric.size_bytes // 5000, 14)),
+                    issues=metric.issues[:4], source_analyzed=metric.source_analyzed,
+                    evidence_count=metric.evidence_count,
+                ))
+                edges.append(TopologyEdge(source=component_id, target=f'file:{metric.path}', relation='contains', severity=metric.severity))
+
+        for source, target in self.source['import_edges']:
+            if source in included and target in included:
+                target_metric = next((item for item in self.file_metrics if item.path == target), None)
+                edges.append(TopologyEdge(
+                    source=f'file:{source}', target=f'file:{target}', relation='import',
+                    severity=target_metric.severity if target_metric else RiskLevel.LOW,
+                ))
+
+        for path in self.attack_paths:
+            if len(path.steps) < 2:
+                continue
+            for source, target in zip(path.steps, path.steps[1:]):
+                if source in included and target in included:
+                    edges.append(TopologyEdge(source=f'file:{source}', target=f'file:{target}', relation='flow', severity=path.severity))
+
+        for entry in self.entry_points:
+            if entry.path in included:
+                edges.append(TopologyEdge(source='repo:core', target=f'file:{entry.path}', relation='entry', severity=entry.risk_level))
+
+        self.topology_nodes = nodes[:78]
+        valid = {node.id for node in self.topology_nodes}
+        unique = {}
+        for edge in edges:
+            if edge.source not in valid or edge.target not in valid:
+                continue
+            unique[(edge.source, edge.target, edge.relation)] = edge
+        self.topology_edges = list(unique.values())[:150]
+        self.coverage.graph_nodes = len(self.topology_nodes)
+        self.coverage.graph_edges = len(self.topology_edges)
+
+    def _overall_structural_risk(self) -> int:
+        if not self.file_risks:
+            return 20
+        top = sorted((item.risk_score for item in self.file_risks), reverse=True)[:10]
+        return min(100, round(sum(top) / len(top)))
+
+    def _auth_method(self, profile: Dict[str, Any] | None) -> str | None:
+        if not profile or not profile.get('auth_observed'):
+            return None
+        evidence = ' '.join(item['evidence'].lower() for item in profile['evidence'] if item['category'] == 'auth')
+        if any(word in evidence for word in ('jwt', 'bearer', 'token')):
+            return 'token'
+        if any(word in evidence for word in ('session', 'passport')):
+            return 'session'
+        return 'source-guard'
+
+    @staticmethod
+    def _auth_from_path(path: str) -> str | None:
+        lower = path.lower()
+        if any(word in lower for word in ('jwt', 'token', 'bearer')):
+            return 'token'
+        if any(word in lower for word in ('session', 'cookie')):
+            return 'session'
+        if any(word in lower for word in ('oauth', 'oidc')):
+            return 'oauth'
+        return None
+
+    @staticmethod
+    def _severity_for_score(score: int) -> RiskLevel:
+        if score >= 80:
+            return RiskLevel.CRITICAL
+        if score >= 60:
+            return RiskLevel.HIGH
+        if score >= 40:
+            return RiskLevel.MEDIUM
+        return RiskLevel.LOW
+
+    @staticmethod
+    def _detect_language(path: str) -> str:
+        mapping = {
+            '.py': 'Python', '.js': 'JavaScript', '.jsx': 'JavaScript',
+            '.ts': 'TypeScript', '.tsx': 'TypeScript', '.java': 'Java', '.go': 'Go',
+            '.rs': 'Rust', '.cpp': 'C++', '.c': 'C', '.cs': 'C#', '.rb': 'Ruby',
+            '.php': 'PHP', '.sql': 'SQL', '.kt': 'Kotlin', '.swift': 'Swift',
         }
-        for ext, lang in ext_map.items():
-            if file_path.endswith(ext):
-                return lang
+        lower = path.lower()
+        for ext, language in mapping.items():
+            if lower.endswith(ext):
+                return language
         return 'Unknown'
 
-    def _should_skip_file(self, file_path: str) -> bool:
-        """Skip generated artifacts and non-source files during scoring."""
-        path_lower = file_path.lower()
-        filename = path_lower.split('/')[-1]
-
+    @staticmethod
+    def _should_skip_file(path: str) -> bool:
+        lower = path.lower()
+        filename = lower.split('/')[-1]
         if filename in IGNORED_FILENAMES:
             return True
-
-        if any(part in path_lower for part in ['/.next/', '/node_modules/', '/dist/', '/build/', '/coverage/', '/docs/', '/documentation/', '/screenshots/', '/public/', '/assets/']):
+        if any(part in f'/{lower}' for part in ('/.next/', '/node_modules/', '/dist/', '/build/', '/coverage/', '/docs/', '/documentation/', '/screenshots/', '/public/', '/assets/')):
             return True
+        return any(lower.endswith(ext) for ext in IGNORED_EXTENSIONS)
 
-        return any(path_lower.endswith(ext) for ext in IGNORED_EXTENSIONS)
-    
-    def _compute_risk_scores(self):
-        """Calculate multi-factor risk breakdown."""
-        # Authentication risk: based on entry points without auth
-        unauthenticated_count = sum(1 for ep in self.entry_points if ep.auth_method is None)
-        total_endpoints = len(self.entry_points) if self.entry_points else 1
-        auth_risk = int((unauthenticated_count / total_endpoints) * 100) if total_endpoints else 0
-        self.score_breakdown.authentication = min(auth_risk + 20, 100)
-        
-        # Authorization risk: based on privilege issues
-        authz_issues = [p for p in self.privilege_issues if 'privilege' in p.issue.lower() or 'auth' in p.issue.lower()]
-        authz_risk = min(len(authz_issues) * 25 + 10, 100)
-        self.score_breakdown.authorization = authz_risk
-        
-        # Input validation risk: based on unvalidated data flows
-        total_flows = len(self.data_flows) if self.data_flows else 1
-        unvalidated = sum(1 for f in self.data_flows if not f.validation_present)
-        validation_risk = int((unvalidated / total_flows) * 100) if total_flows else 0
-        self.score_breakdown.input_validation = min(validation_risk + 15, 100)
-        
-        # Data exposure risk: based on critical files
-        critical_file_count = len(self.repo.get('critical_files', []))
-        exposure_risk = min(critical_file_count * 15 + 10, 100)
-        self.score_breakdown.data_exposure = exposure_risk
-        
-        # Dependency risk baseline until SBOM/CVE integration is added.
-        self.score_breakdown.dependency_risk = 35
-    
     def to_dict(self) -> Dict[str, Any]:
-        """Serialize analysis to dictionary."""
         return {
-            'components': [c.dict() for c in self.components],
-            'entry_points': [ep.dict() for ep in self.entry_points],
-            'data_flows': [df.dict() for df in self.data_flows],
-            'privilege_issues': [pi.dict() for pi in self.privilege_issues],
-            'suggestions': [s.dict() for s in self.suggestions],
-            'file_risks': [fr.dict() for fr in self.file_risks],
-            'score_breakdown': self.score_breakdown.dict(),
+            'components': [item.model_dump() for item in self.components],
+            'entry_points': [item.model_dump() for item in self.entry_points],
+            'data_flows': [item.model_dump() for item in self.data_flows],
+            'privilege_issues': [item.model_dump() for item in self.privilege_issues],
+            'suggestions': [item.model_dump() for item in self.suggestions],
+            'file_risks': [item.model_dump() for item in self.file_risks],
+            'score_breakdown': self.score_breakdown.model_dump(),
+            'file_metrics': [item.model_dump() for item in self.file_metrics],
+            'topology_nodes': [item.model_dump() for item in self.topology_nodes],
+            'topology_edges': [item.model_dump() for item in self.topology_edges],
+            'source_evidence': [item.model_dump() for item in self.source_evidence],
+            'attack_paths': [item.model_dump() for item in self.attack_paths],
+            'coverage': self.coverage.model_dump(),
         }

@@ -10,7 +10,7 @@ import os
 import logging
 import shlex
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Dict, Any
 
 import requests
@@ -42,7 +42,7 @@ class BobSession:
     def __init__(self, session_id: str, repo_url: str):
         self.session_id = session_id
         self.repo_url = repo_url
-        self.started_at = datetime.utcnow()
+        self.started_at = datetime.now(UTC)
         self.messages = []
         self.analysis_result = None
     
@@ -54,7 +54,7 @@ class BobSession:
             content: textual message content
         """
         self.messages.append({
-            'timestamp': datetime.utcnow().isoformat(),
+            'timestamp': datetime.now(UTC).isoformat(),
             'role': role,
             'content': content,
         })
@@ -78,7 +78,7 @@ class BobSession:
                 'session_id': self.session_id,
                 'repo_url': self.repo_url,
                 'started_at': self.started_at.isoformat(),
-                'completed_at': datetime.utcnow().isoformat(),
+                'completed_at': datetime.now(UTC).isoformat(),
                 'message_count': len(self.messages),
             },
             'conversation': self.messages,
@@ -121,7 +121,7 @@ def run_analysis_pipeline(repo_snapshot: Dict[str, Any], session_id: str, repo_u
         # Stage 2: score calculation.
         logger.info('[analysis] Calculating score breakdown')
         score_breakdown = calculate_score_breakdown(repo_snapshot, analysis)
-        analysis['score_breakdown'] = score_breakdown.dict()
+        analysis['score_breakdown'] = score_breakdown.model_dump()
 
         logger.info('[analysis] Calculating exploitability score')
         overall_score = calculate_exploitability_score(analysis)
@@ -138,7 +138,13 @@ def run_analysis_pipeline(repo_snapshot: Dict[str, Any], session_id: str, repo_u
             'privilege_issues': analysis.get('privilege_issues', []),
             'suggestions': analysis.get('suggestions', []),
             'file_risks': analysis.get('file_risks', []),
-            'created_at': datetime.utcnow().isoformat() + 'Z',
+            'file_metrics': analysis.get('file_metrics', []),
+            'topology_nodes': analysis.get('topology_nodes', []),
+            'topology_edges': analysis.get('topology_edges', []),
+            'source_evidence': analysis.get('source_evidence', []),
+            'attack_paths': analysis.get('attack_paths', []),
+            'coverage': analysis.get('coverage', {}),
+            'created_at': datetime.now(UTC).isoformat().replace('+00:00', 'Z'),
         }
 
         # Persist export for auditing.
@@ -201,7 +207,12 @@ def _build_bob_prompt(repo_snapshot: Dict[str, Any]) -> str:
             'data_flows, privilege_issues, suggestions, file_risks.'
         ),
     ]
-    snapshot = json.dumps(repo_snapshot, indent=2)
+    prompt_snapshot = dict(repo_snapshot)
+    prompt_snapshot['source_documents'] = [
+        {k: v for k, v in doc.items() if k != 'content'}
+        for doc in repo_snapshot.get('source_documents', [])
+    ]
+    snapshot = json.dumps(prompt_snapshot, indent=2)
     return '\n\n'.join(instructions) + '\n\nRepository snapshot:\n' + snapshot
 
 

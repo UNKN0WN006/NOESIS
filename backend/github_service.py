@@ -7,6 +7,8 @@ classify files and identify likely entry points and sensitive files.
 The logic is intentionally explicit and dependency-light.
 """
 
+import base64
+import os
 import requests
 import logging
 from typing import Dict, Any, List, Set
@@ -92,18 +94,18 @@ def parse_repo_url(repo_url: str) -> tuple[str, str]:
     Supports HTTPS and SSH GitHub URLs.
     """
     # HTTPS form: https://github.com/owner/repo or with .git
-    if repo_url.startswith('https://github.com/'):
-        path = repo_url.replace('https://github.com/', '').rstrip('/')
+    if repo_url.startswith(('https://github.com/', 'https://www.github.com/')):
+        path = repo_url.split('github.com/', 1)[1].rstrip('/')
         parts = path.split('/')
-        if len(parts) >= 2:
-            return parts[0], parts[1].replace('.git', '')
+        if len(parts) == 2:
+            return parts[0], parts[1].removesuffix('.git')
 
     # SSH form: git@github.com:owner/repo.git
     if repo_url.startswith('git@github.com:'):
         path = repo_url.replace('git@github.com:', '').rstrip('/')
         parts = path.split('/')
-        if len(parts) >= 2:
-            return parts[0], parts[1].replace('.git', '')
+        if len(parts) == 2:
+            return parts[0], parts[1].removesuffix('.git')
 
     raise ValueError(f'Unsupported GitHub URL: {repo_url}')
 
@@ -139,14 +141,16 @@ def fetch_repo_snapshot(repo_url: str, github_token: str = None) -> Dict[str, An
     except requests.RequestException as e:
         raise GitHubAPIError(f'Failed to fetch repository metadata: {e}')
 
-    tree_api = f'https://api.github.com/repos/{owner}/{repo}/git/trees/HEAD?recursive=1'
+    default_branch = repo_data.get('default_branch') or 'main'
+    tree_api = f'https://api.github.com/repos/{owner}/{repo}/git/trees/{default_branch}?recursive=1'
     try:
         tree_resp = requests.get(tree_api, headers=headers, timeout=10)
         tree_resp.raise_for_status()
         tree_data = tree_resp.json()
+        if tree_data.get('truncated'):
+            logger.warning('GitHub returned a truncated repository tree; analysis will be partial')
     except requests.RequestException as e:
-        logger.warning('Could not fetch complete file tree; proceeding with available data')
-        tree_data = {'tree': []}
+        raise GitHubAPIError(f'Failed to fetch repository tree: {e}')
 
     files: List[Dict[str, Any]] = []
     components: Dict[str, Set[str]] = defaultdict(set)
@@ -181,10 +185,14 @@ def fetch_repo_snapshot(repo_url: str, github_token: str = None) -> Dict[str, An
         if not _is_source_file(path_lower):
             continue
 
+        matched_role = False
         for component, keywords in COMPONENT_HEURISTICS.items():
             if any(kw in path_lower for kw in keywords):
                 components[component].add(path)
-                break
+                matched_role = True
+
+        if not matched_role:
+            components['core'].add(path)
 
         if _is_entry_point_candidate(path_lower):
             entry_point_candidates.append(path)
@@ -193,6 +201,10 @@ def fetch_repo_snapshot(repo_url: str, github_token: str = None) -> Dict[str, An
             if any(kw in path_lower for kw in keywords):
                 critical_files.append(path)
                 break
+
+    source_documents, source_fetch_failures = _fetch_source_documents(
+        owner, repo, files, components, entry_point_candidates, critical_files, headers
+    )
 
     return {
         'owner': owner,
@@ -209,6 +221,10 @@ def fetch_repo_snapshot(repo_url: str, github_token: str = None) -> Dict[str, An
         'critical_files': critical_files,
         'created_at': repo_data.get('created_at'),
         'last_updated': repo_data.get('updated_at'),
+        'tree_truncated': bool(tree_data.get('truncated')),
+        'default_branch': default_branch,
+        'source_documents': source_documents,
+        'source_fetch_failures': source_fetch_failures,
     }
 
 
@@ -243,3 +259,88 @@ def _is_entry_point_candidate(path_lower: str) -> bool:
 def _is_source_file(path_lower: str) -> bool:
     """Return True for files likely to contain executable application logic."""
     return any(path_lower.endswith(ext) for ext in SOURCE_EXTENSIONS)
+
+
+def _fetch_source_documents(
+    owner: str,
+    repo: str,
+    files: List[Dict[str, Any]],
+    components: Dict[str, Set[str]],
+    entry_points: List[str],
+    critical_files: List[str],
+    headers: Dict[str, str],
+) -> tuple[List[Dict[str, Any]], int]:
+    """Fetch a bounded set of high-value source blobs for source inspection."""
+    default_files = '28' if headers.get('Authorization') else '14'
+    default_bytes = '750000' if headers.get('Authorization') else '420000'
+    max_files = max(1, int(os.getenv('NOESIS_SOURCE_MAX_FILES', default_files)))
+    max_total = max(32000, int(os.getenv('NOESIS_SOURCE_MAX_BYTES', default_bytes)))
+    max_single = max(8000, int(os.getenv('NOESIS_SOURCE_FILE_MAX_BYTES', '120000')))
+
+    entry_set = set(entry_points)
+    critical_set = set(critical_files)
+    role_by_path: Dict[str, Set[str]] = defaultdict(set)
+    for role, paths in components.items():
+        for path in paths:
+            role_by_path[path].add(role)
+
+    candidates = []
+    for item in files:
+        path = item.get('path', '')
+        size = int(item.get('size') or 0)
+        if not _is_source_file(path.lower()) or size <= 0 or size > max_single:
+            continue
+
+        score = min(size // 4096, 20)
+        if path in entry_set:
+            score += 90
+        if path in critical_set:
+            score += 65
+        roles = role_by_path.get(path, set())
+        if roles & {'auth', 'admin'}:
+            score += 55
+        if roles & {'api', 'database', 'external'}:
+            score += 40
+        candidates.append((score, item))
+
+    candidates.sort(key=lambda pair: (pair[0], pair[1].get('size', 0)), reverse=True)
+    documents: List[Dict[str, Any]] = []
+    used = 0
+    failures = 0
+
+    for _, item in candidates:
+        if len(documents) >= max_files:
+            break
+        size = int(item.get('size') or 0)
+        if used + size > max_total:
+            continue
+        sha = item.get('sha')
+        if not sha:
+            continue
+
+        blob_api = f'https://api.github.com/repos/{owner}/{repo}/git/blobs/{sha}'
+        try:
+            response = requests.get(blob_api, headers=headers, timeout=10)
+            response.raise_for_status()
+            payload = response.json()
+            if payload.get('encoding') != 'base64':
+                failures += 1
+                continue
+            raw = base64.b64decode(payload.get('content', ''), validate=False)
+            content = raw.decode('utf-8', errors='replace')
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            failures += 1
+            logger.debug('Could not fetch source blob %s: %s', item.get('path'), exc)
+            continue
+
+        analyzed_bytes = len(raw)
+        used += analyzed_bytes
+        documents.append({
+            'path': item.get('path'),
+            'sha': sha,
+            'size_bytes': size,
+            'analyzed_bytes': analyzed_bytes,
+            'content': content,
+        })
+
+    return documents, failures

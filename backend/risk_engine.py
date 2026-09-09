@@ -1,12 +1,7 @@
-"""
-Risk scoring utilities.
+"""Transparent exploitability scoring for NOESIS."""
 
-Provides functions to produce a transparent, explainable exploitability
-score and a per-factor breakdown. The implementation favors readability
-and auditability over opaque model behavior.
-"""
+from typing import Any, Dict
 
-from typing import Dict, Any
 try:
     from .schemas import ScoreBreakdown
 except ImportError:
@@ -14,89 +9,61 @@ except ImportError:
 
 
 def calculate_exploitability_score(analysis: Dict[str, Any]) -> int:
-    """Aggregate per-factor scores into a single 0-100 exploitability value.
-
-    The algorithm is intentionally simple and explainable: each factor is
-    weighted and the composite is adjusted for critical privilege findings.
-
-    Args:
-        analysis: dictionary produced by the analysis engine
-
-    Returns:
-        int: exploitability score in range 0..100 (higher = more risky)
-    """
+    """Combine five explainable factors into one 0-100 score."""
     breakdown = analysis.get('score_breakdown', {})
-
-    # Read per-factor scores with sensible defaults
-    auth = breakdown.get('authentication', 50)
-    authz = breakdown.get('authorization', 50)
-    validation = breakdown.get('input_validation', 50)
-    exposure = breakdown.get('data_exposure', 50)
-    dependency = breakdown.get('dependency_risk', 50)
-
     weights = {
-        'authentication': 0.25,
-        'authorization': 0.30,
+        'authentication': 0.24,
+        'authorization': 0.27,
         'input_validation': 0.20,
-        'data_exposure': 0.15,
+        'data_exposure': 0.19,
         'dependency_risk': 0.10,
     }
+    composite = sum(float(breakdown.get(name, 50)) * weight for name, weight in weights.items())
 
-    composite = (
-        auth * weights['authentication'] +
-        authz * weights['authorization'] +
-        validation * weights['input_validation'] +
-        exposure * weights['data_exposure'] +
-        dependency * weights['dependency_risk']
-    )
+    critical = sum(1 for issue in analysis.get('privilege_issues', []) if issue.get('severity') == 'critical')
+    dangerous = sum(1 for item in analysis.get('source_evidence', []) if item.get('category') == 'dangerous')
+    composite *= min(1.0 + critical * 0.04 + min(dangerous, 4) * 0.015, 1.35)
+    return min(round(composite), 100)
 
-    # Amplify score for critical privilege issues (explainable multiplier)
+
+def calculate_score_breakdown(repo_snapshot: Dict[str, Any], analysis: Dict[str, Any]) -> ScoreBreakdown:
+    """Derive factor scores, preferring inspected source evidence when present."""
+    entry_points = analysis.get('entry_points', [])
+    attack_paths = analysis.get('attack_paths', [])
+    evidence = analysis.get('source_evidence', [])
     privilege_issues = analysis.get('privilege_issues', [])
-    critical_count = sum(1 for p in privilege_issues if p.get('severity') == 'critical')
-    multiplier = min(1 + (critical_count * 0.05), 1.5)
-    composite *= multiplier
 
-    return min(int(composite), 100)
+    if attack_paths:
+        without_auth = sum(1 for path in attack_paths if not path.get('auth_observed'))
+        authentication = int(18 + 48 * (without_auth / len(attack_paths)))
+        without_validation = sum(1 for path in attack_paths if not path.get('validation_observed'))
+        input_validation = int(18 + 52 * (without_validation / len(attack_paths)))
+    elif entry_points:
+        unknown = sum(1 for ep in entry_points if not ep.get('auth_method'))
+        authentication = int(24 + 36 * (unknown / len(entry_points)))
+        input_validation = 35
+    else:
+        authentication = 20
+        input_validation = 20
 
-
-def calculate_score_breakdown(repo_snapshot: Dict[str, Any], analysis_result: Dict[str, Any]) -> ScoreBreakdown:
-    """Derive five factor scores that explain the overall exploitability."""
-    entry_points = analysis_result.get('entry_points', [])
-    data_flows = analysis_result.get('data_flows', [])
-    privilege_issues = analysis_result.get('privilege_issues', [])
-
-    # Authentication risk: proportion of entry points lacking authentication.
-    unauthenticated = sum(1 for ep in entry_points if not ep.get('auth_method'))
-    total_eps = len(entry_points) if entry_points else 1
-    auth_risk = int((unauthenticated / total_eps) * 100) if total_eps else 0
-
-    if unauthenticated > 0:
-        auth_risk = max(auth_risk, 60)
-
-    authentication = min(auth_risk + 20, 100)
-
-    # Authorization risk: critical/high privilege boundary findings.
-    auth_issues_critical = sum(
-        1 for p in privilege_issues
-        if p.get('severity') in ['critical', 'high']
-        and ('privilege' in p.get('issue', '').lower() or 'auth' in p.get('issue', '').lower())
+    authz_findings = sum(
+        1 for issue in privilege_issues
+        if issue.get('severity') in {'high', 'critical'} and any(
+            word in (issue.get('issue') or '').lower() for word in ('auth', 'privilege', 'admin', 'access')
+        )
     )
+    authorization = min(20 + authz_findings * 22, 100)
 
-    authorization = min(20 + (auth_issues_critical * 20), 100)
+    secret_count = sum(1 for item in evidence if item.get('category') == 'secret')
+    dangerous_count = sum(1 for item in evidence if item.get('category') == 'dangerous')
+    database_count = sum(1 for item in evidence if item.get('category') == 'database')
+    if evidence:
+        data_exposure = min(18 + secret_count * 28 + dangerous_count * 10 + min(database_count, 4) * 4, 100)
+    else:
+        data_exposure = min(15 + len(repo_snapshot.get('critical_files', [])) * 10, 70)
 
-    # Input validation risk: unvalidated paths from source to sink.
-    unvalidated_flows = sum(1 for f in data_flows if not f.get('validation_present'))
-    total_flows = len(data_flows) if data_flows else 1
-    validation_risk = int((unvalidated_flows / total_flows) * 100) if total_flows else 0
-
-    input_validation = min(validation_risk + 20, 100)
-
-    # Data exposure risk: repository sensitivity heuristics.
-    critical_file_count = len(repo_snapshot.get('critical_files', []))
-    data_exposure = min(critical_file_count * 12 + 15, 100)
-
-    # Dependency risk baseline from repository metadata only.
-    dependency_risk = 35
+    # NOESIS v0.3 resolves local imports but does not yet audit package versions/CVEs.
+    dependency_risk = 30
 
     return ScoreBreakdown(
         authentication=authentication,

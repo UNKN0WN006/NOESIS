@@ -1,294 +1,64 @@
-# NOESIS: Complete Backend-Frontend Integration
+# NOESIS integration notes
 
-## Overview
+## Runtime path
 
-NOESIS is now a fully integrated system with:
-- **Real backend API** with session management and async analysis
-- **Production-quality data models** with Pydantic validation
-- **Sophisticated analysis engine** with heuristic-based architectural reasoning
-- **Frontend polling architecture** for real-time progress updates
-- **Export system** for audit trail and re-analysis
+NOESIS uses a three-step request flow:
 
-## Quick Start (5 minutes)
+1. `POST /api/analyze` creates a session.
+2. `GET /api/analyze/{session_id}/progress` returns progress, logs, status and any failure message.
+3. `GET /api/analyze/{session_id}/result` returns the completed report.
 
-### Terminal 1: Start Backend
+The Next.js route `frontend/pages/api/analysis.ts` proxies these calls to FastAPI. This keeps the browser on the same origin as the frontend and avoids exposing the backend address in UI code.
 
-```bash
-cd /workspaces/NOESIS
-python3 -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
-```
+## Start locally
 
-Expected output:
-```
-INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
-INFO:     Application startup complete
-```
-
-### Terminal 2: Start Frontend
+Backend, from the repository root:
 
 ```bash
-cd /workspaces/NOESIS/frontend
+python -m venv .venv
+source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -r backend/requirements.txt
+cp backend/.env.example backend/.env
+python -m backend.main
+```
+
+Frontend:
+
+```bash
+cd frontend
+cp .env.example .env.local
+npm install
 npm run dev
 ```
 
-Expected output:
-```
-  ▲ Next.js 14.2.30
-  - ready started server on 0.0.0.0:3000, url: http://localhost:3000
-```
+Open `http://localhost:3000`.
 
-### In Browser
+## Analysis source
 
-Open http://localhost:3000 and:
-1. Enter a GitHub repo URL (e.g., `https://github.com/torvalds/linux`)
-2. Click "Analyze"
-3. Watch live progress animation with execution logs
-4. See full security report with scores, recommendations, and file risk ranking
+`BOB_MODE=local` runs the deterministic source-assisted engine.
 
----
+`BOB_MODE=cli` sends the repository snapshot prompt to `BOB_CLI_COMMAND` through stdin and expects JSON on stdout.
 
-## Architecture Overview
+`BOB_MODE=http` POSTs the prompt to `BOB_API_ENDPOINT` and normalizes a JSON/text response.
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                        Frontend (Next.js)                        │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Landing    →  Loading (Polls Progress)  →  Dashboard      │  │
-│  │  (URL input)   (7-stage animation)        (Full Report)     │  │
-│  └────────────────────────────────────────────────────────────┘  │
-│                           ↑ ↓                                     │
-│                    /api/analysis (proxy)                          │
-│                           ↑ ↓                                     │
-└─────────────────────────────────────────────────────────────────┘
-                             ↑ ↓
-┌─────────────────────────────────────────────────────────────────┐
-│                       Backend (FastAPI)                          │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  POST /api/analyze         →  (Returns session_id)         │  │
-│  │  GET /api/analyze/progress →  (Polls for updates)          │  │
-│  │  GET /api/analyze/result   →  (Fetches final report)       │  │
-│  └────────────────────────────────────────────────────────────┘  │
-│           ↓                                                       │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Analysis Pipeline:                                         │  │
-│  │  1. GitHub API → Repository snapshot                       │  │
-│  │  2. AnalysisEngine → Heuristic-based reasoning             │  │
-│  │  3. Risk scoring → 5-factor breakdown                      │  │
-│  │  4. Export → bob-exports/{timestamp}.json                  │  │
-│  └────────────────────────────────────────────────────────────┘  │
-│           ↓                                                       │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Infrastructure:                                            │  │
-│  │  • In-memory session storage (Redis/PostgreSQL ready)      │  │
-│  │  • Background task execution (FastAPI BackgroundTasks)     │  │
-│  │  • Structured logging with timestamps                      │  │
-│  │  • CORS enabled for frontend communication                 │  │
-│  └────────────────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────┘
+The local engine is deliberately conservative. Selected source is inspected directly, but unknown authentication or validation is still recorded as **not observed**, not as a confirmed missing control. Local Python and JS/TS imports are resolved where they map to real repository files.
+
+## Session behavior
+
+Sessions are stored in memory. They are suitable for a single-process prototype, but they do not survive a restart and are not shared between multiple backend workers. A persistent store would be required before multi-instance deployment.
+
+FastAPI executes the synchronous analysis worker through its background-task thread pool. This keeps the event loop available for progress requests while GitHub/network operations are running.
+
+## GitHub behavior
+
+The ingestion layer accepts direct HTTPS GitHub repository URLs. `GITHUB_TOKEN` is strongly recommended because v0.3.0 makes additional bounded blob requests for selected source files. Without a token, NOESIS automatically uses a smaller default source set. If GitHub cannot return the repository tree, the analysis fails rather than returning an empty low-risk report. If GitHub returns a truncated tree, the execution log marks report coverage as partial.
+
+## Demo mode
+
+Set this only in `frontend/.env.local` when intentionally testing the UI:
+
+```env
+NOESIS_DEMO_MODE=true
 ```
 
----
-
-## What Was Implemented
-
-### Backend (4 Production-Quality Modules)
-
-#### 1. **schemas.py** (Enhanced Data Models)
-- 8 Pydantic models with full type validation
-- `RiskLevel` enum for severity classification
-- `AnalysisStatus` for session lifecycle
-- All models include field descriptions for OpenAPI docs
-- Proper aliasing for frontend compatibility (`"from"` ↔ `source`)
-
-#### 2. **github_service.py** (Smart Repository Ingestion)
-- Parses GitHub URLs (HTTPS and SSH formats)
-- Fetches file tree with recursive analysis
-- **Heuristic pattern matching** to detect:
-  - Architectural components (auth, api, database, admin, ui, external)
-  - Entry points (routes, handlers, CLI)
-  - Sensitive files (config, credentials, encryption, validation)
-  - Language composition
-- **Error handling** for GitHub API failures and rate limiting
-- Rate limit aware (recommends GitHub token)
-
-#### 3. **analysis_engine.py** (Core Security Intelligence)
-- `AnalysisEngine` class with 7-stage analysis pipeline
-- **Component mapping** from directory structure
-- **Entry point detection** with auth method inference
-- **Data flow tracing** from input to storage
-- **Privilege issue detection** identifying:
-  - Unauthenticated endpoints
-  - Inconsistent auth across boundaries
-  - Unvalidated data flows
-- **Refactor suggestions** with effort estimates
-- **Per-file risk scoring** (0-100) with categories
-- **Risk score computation** with weighted factors
-
-#### 4. **risk_engine.py** (Multi-Factor Scoring)
-- Weighted exploitability score (0-100):
-  - Authentication (25%)
-  - Authorization (30%) — highest priority
-  - Input Validation (20%)
-  - Data Exposure (15%)
-  - Dependency Risk (10%)
-- `calculate_score_breakdown()` provides transparent 5-factor breakdown
-- Multiplier system for critical findings
-
-#### 5. **bob_service.py** (Pipeline Orchestration)
-- `BobSession` class for conversation tracking
-- Session export to `bob-exports/{timestamp}.json` with:
-  - Metadata (session ID, repo, timing)
-  - Conversation history
-  - Complete analysis results
-- Ready for IBM Bob SDK integration
-- Graceful error handling with logging
-
-#### 6. **main.py** (FastAPI Server)
-- **3 core endpoints**:
-  - `POST /api/analyze` — Initiate analysis, return session ID
-  - `GET /api/analyze/{id}/progress` — Stream progress & logs
-  - `GET /api/analyze/{id}/result` — Fetch completed report
-- **Session management** with in-memory dict (production-ready for Redis)
-- **Background task execution** for long-running analysis
-- **Progress tracking** across 7 analysis stages
-- **CORS middleware** for frontend communication
-- **Health check** endpoint for load balancers
-- **Comprehensive logging** with context (session ID, messages)
-
-### Frontend (Real-Time Analysis Tracking)
-
-#### 1. **pages/api/analysis.ts** (Backend Proxy)
-- Bidirectional request routing:
-  - `POST` → Initiates backend analysis
-  - `GET` → Polls progress or fetches results
-- Proper HTTP status codes (200, 202, 404, 500)
-- Error messages to frontend
-
-#### 2. **pages/loading.tsx** (Real-Time Progress)
-- **Three-phase useEffect hooks**:
-  1. Initiate analysis and get session ID
-  2. Poll progress every 750ms during analysis
-  3. Fetch final result and redirect on completion
-- **Live log display** with color-coded severity
-- **Error handling** with user-friendly messages
-- **Professional UI** matching dark theme design
-- Progress animation with gradient bar
-
-### Infrastructure & Configuration
-
-#### .env.example
-Template for production configuration including Bob API keys
-
-#### requirements.txt
-Pinned dependencies:
-- fastapi==0.104.1
-- uvicorn[standard]==0.24.0
-- pydantic==2.5.0
-- requests==2.31.0
-
-#### BACKEND_SETUP.md
-Complete developer guide covering:
-- Environment setup
-- API endpoint documentation
-- Testing procedures
-- Bob SDK integration instructions
-- Deployment guidelines
-
----
-
-## Key Design Decisions
-
-### 1. Heuristic-Based Analysis (Not ML-Heavy)
-**Why:** Interpretable, explainable results that can be understood by security engineers  
-**Approach:** Pattern matching on file paths, naming conventions, architecture structure  
-**Benefit:** Works immediately without training data; ready for Bob integration
-
-### 2. Session-Based Architecture
-**Why:** Frontend needs to track long-running analysis without blocking  
-**Pattern:** Initiate → Poll → Fetch (like Stripe, GitHub Actions)  
-**Benefit:** Scales better than synchronous calls; supports WebSockets later
-
-### 3. Transparent 5-Factor Scoring
-**Why:** IBM judges need to understand what contributes to risk  
-**Factors:** Authentication, Authorization, Input Validation, Data Exposure, Dependencies  
-**Benefit:** Each factor independently explainable; easy to defend recommendations
-
-### 4. Everything in Python (Backend)
-**Why:** Same language as potential Bob SDK integration  
-**Benefit:** Cleaner integration path when IBM Bob becomes available
-
-### 5. Session Export to JSON
-**Why:** Audit trail for competition/enterprise use  
-**Format:** `bob_export_{repo}_{timestamp}.json` in `bob-exports/`  
-**Benefit:** Re-run analysis with different weights; prove reproducibility
-
----
-
-## Performance Notes
-
-### Analysis Time Estimates
-- **Small repos** (< 100 files): 10-30 seconds
-- **Medium repos** (100-1000 files): 30-90 seconds
-- **Large repos** (1000+ files): 60-180 seconds
-
-### Bottlenecks
-1. GitHub API calls (network)
-2. File tree analysis (mostly Python loops)
-3. Not I/O bound after initial fetch
-
-### Scaling Path
-- Add Redis for multi-instance session sharing
-- Add PostgreSQL for session persistence
-- Add Celery for distributed task queue
-
----
-
-## Testing the Integration
-
-### Manual End-to-End Test
-
-```bash
-# Terminal 1: Backend
-cd /workspaces/NOESIS
-python3 -m uvicorn backend.main:app --reload
-
-# Terminal 2: Frontend
-cd /workspaces/NOESIS/frontend
-npm run dev
-
-# Terminal 3: Call backend directly
-curl -X POST http://localhost:8000/api/analyze \
-  -H "Content-Type: application/json" \
-  -d '{"repo_url": "https://github.com/example/repo"}'
-
-# Result:
-# {
-#   "session_id": "550e8400-e29b-41d4-a716-446655440000",
-#   "repo_url": "https://github.com/example/repo",
-#   "status": "queued",
-#   "created_at": "2025-05-17T..."
-# }
-
-# Poll progress
-curl http://localhost:8000/api/analyze/{session_id}/progress
-
-# When progress == 100, fetch result
-curl http://localhost:8000/api/analyze/{session_id}/result
-```
-
-### Frontend Test Flow
-1. Navigate to http://localhost:3000
-2. Enter `https://github.com/torvalds/linux`
-3. Watch real-time progress and logs
-4. See security report on dashboard
-
----
-
-**Status:** ✅ **READY FOR DEMONSTRATION**
-
-All components are functional, well-documented, and production-quality. The system demonstrates:
-- Architectural thinking (multi-stage pipeline)
-- Software engineering best practices (types, errors, logging)
-- Security knowledge (heuristics, scoring methodology)
-- Full-stack capability (backend + frontend integration)
-
+Backend failures never silently switch to sample data when demo mode is disabled.
