@@ -1,281 +1,165 @@
-# NOESIS — Nested Orchestration of Exploitability & Structure Insight System
+# NOESIS
 
-**Enterprise-grade repository security intelligence through architectural analysis.**
+**Nested Orchestration of Exploitability & Structure Insight System**
 
-NOESIS is a full-stack application that accepts a GitHub repository URL and delivers a security-focused architectural report. Rather than traditional line-level scanning, NOESIS reasons across the repository structure to identify privilege boundaries, data flow risks, and entry point exposure—then prioritizes remediation with actionable refactor suggestions.
+NOESIS is a repository-security analysis prototype built around a simple idea: a weakness matters differently depending on where it sits in the software architecture. The application ingests a public GitHub repository, maps structural security signals, builds an explainable risk breakdown, and presents a remediation-oriented report.
 
-## Live Preview
 
-![NOESIS working preview](working.gif)
+## Source intelligence view (v0.3.0)
 
-The preview above shows the core user flow: paste a repository URL, start analysis, and review the generated risk intelligence dashboard.
+NOESIS now combines repository structure with a bounded source-inspection pass. High-value files are selected from the GitHub tree, inspected for observable security signals, and connected through resolved local Python and JS/TS imports. The report distinguishes metadata-only nodes from source-inspected nodes and includes an evidence ledger plus entry-to-sensitive-sink review paths.
 
-## Quick Start
+See `PASS3_BLUEPRINT.md` for the evidence hierarchy, selection limits and graph semantics. `PASS2_BLUEPRINT.md` remains the reference for the structural visualization layer.
 
-### Frontend
+## What it does
+
+- maps architectural roles such as API, auth, data access, admin UI and integrations;
+- ranks and fetches a bounded set of high-value source files;
+- records source-level route, auth, validation, database, outbound-network, config, dangerous-execution and credential-like signals;
+- redacts credential-like literals before evidence is serialized;
+- resolves local Python and JS/TS imports into real repository graph edges;
+- builds source-assisted entry-to-sink review paths and reports whether auth/validation signals were observed at the inspected entry file;
+- ranks high-signal files and produces a five-factor exploitability score;
+- generates a concise remediation queue;
+- can run with the deterministic local engine, an IBM Bob CLI command, or a Bob-compatible HTTP endpoint.
+
+### Important analysis boundary
+
+NOESIS v0.3.0 is **source-assisted, not a full semantic analyzer**. It does not claim complete AST/control-flow/taint coverage. A missing auth or validation signal in an inspected entry file is still not proof that middleware or deeper validation does not exist. Import edges prove a local source relationship, not that a runtime path is always executed.
+
+## Stack
+
+- **Frontend:** Next.js 14, React 18, TypeScript, Tailwind CSS
+- **Backend:** FastAPI, Pydantic, Requests
+- **Repository ingestion:** GitHub REST API
+- **Analysis sources:** local deterministic engine / IBM Bob CLI / HTTP integration
+
+## Local setup
+
+### 1. Backend
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
+pip install -r backend/requirements.txt
+cp backend/.env.example backend/.env
+python -m backend.main
+```
+
+The backend listens on `http://localhost:8000` by default. Add `GITHUB_TOKEN` to `backend/.env` for a higher GitHub API rate limit.
+
+### 2. Frontend
 
 ```bash
 cd frontend
+cp .env.example .env.local
 npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) in your browser.
+Open `http://localhost:3000`.
 
-**Environment variables:**
-- `BACKEND_URL` (optional): Backend API endpoint (defaults to `http://localhost:8000`)
+## Demo mode
 
-### Backend
+For frontend-only development:
+
+```env
+NOESIS_DEMO_MODE=true
+```
+
+Demo mode is explicit. When it is disabled, backend failures return an error and are **not** replaced by a fake successful report.
+
+## Request flow
+
+```text
+GitHub URL
+   ↓
+Next.js /api/analysis proxy
+   ↓
+FastAPI POST /api/analyze
+   ↓
+GitHub repository tree
+   ↓
+select + fetch high-value source blobs
+   ↓
+source evidence + local import resolution
+   ↓
+local engine / Bob source
+   ↓
+score + structured findings
+   ↓
+GET progress → GET result
+   ↓
+NOESIS report dashboard
+```
+
+## Backend endpoints
+
+- `POST /api/analyze` — create an analysis session
+- `GET /api/analyze/{session_id}/progress` — progress, logs and failure information
+- `GET /api/analyze/{session_id}/result` — completed `AnalysisResult`
+- `GET /api/health` — service health
+
+## Risk model
+
+The aggregate score uses five transparent factors:
+
+| Factor | Weight |
+| --- | ---: |
+| Authentication | 24% |
+| Authorization | 27% |
+| Input validation | 20% |
+| Data exposure | 19% |
+| Dependency risk | 10% |
+
+The local engine deliberately caps some structurally inferred factors. A path where validation or authentication is simply not observable should not be scored the same way as a source-confirmed exploit.
+
+## IBM Bob modes
+
+`BOB_MODE=local` uses the deterministic engine.
+
+For CLI integration:
+
+```env
+BOB_MODE=cli
+BOB_CLI_COMMAND=bob
+```
+
+For an HTTP integration:
+
+```env
+BOB_MODE=http
+BOB_API_ENDPOINT=https://...
+BOB_API_KEY=...
+```
+
+The integration expects structured JSON that can be normalized into architecture, entry points, data flows, privilege findings, suggestions and file risks.
+
+## Current limitations
+
+- public repositories, plus private repositories when `GITHUB_TOKEN` is authorized for them;
+- in-memory analysis sessions disappear when the backend restarts;
+- GitHub tree responses can be truncated for very large repositories, in which case the report is marked partial in the execution log;
+- source inspection is regex/pattern based and does not yet provide full AST/control-flow/taint semantics;
+- dependency risk is currently a baseline signal rather than a live CVE/SBOM scan;
+- Bob integration depends on the available CLI or HTTP interface in the runtime environment.
+
+## Validation
+
+Backend modules can be syntax-checked with:
 
 ```bash
-cd backend
-python -m venv venv
-source venv/bin/activate  # or `venv\Scripts\activate` on Windows
-pip install -r requirements.txt
-cd ..
-python -m backend.main
+python -m py_compile backend/*.py
 ```
 
-Server runs on `http://localhost:8000`.
+Frontend validation:
 
----
-
-## Features
-
-### Landing Page
-- Clean, terminal-style entry point
-- Repository URL validation
-- Recent analysis session history with scores
-
-### Analysis Loading
-- Real-time progress tracking (0–100%)
-- Staged analysis pipeline visible:
-  - Cloning repository
-  - Resolving dependency graph
-  - Mapping entry points
-  - Tracing data flows
-  - Checking privilege boundaries
-  - Scoring risk
-  - Finalizing report
-- Live execution log (color-coded by severity)
-
-### Dashboard
-- **Exploitability Score**: Large, color-coded numeric score (0–100)
-- **Risk Breakdown**: Heatmap of risk factors (authentication, authorization, input validation, data exposure, dependencies)
-- **Architecture Topology**: Module-level risk map with files affected
-- **Entry Points**: HTTP routes, CLI endpoints, auth requirements, per-endpoint risk
-- **Data Flows**: Input-to-storage traces with validation status
-- **Privilege Violations**: Cross-module authorization gaps with rationale
-- **Refactor Intelligence**: Prioritized, actionable fixes with code snippets and effort estimates
-- **File Risk Index**: Sortable list of risky files with specific issues and severity
-
----
-
-## Architecture
-
-### Frontend Stack
-- **Next.js 14** (React framework)
-- **Tailwind CSS** (dark theme, monospace typography, custom spacing)
-- **Client-side state management** via `useState` and `sessionStorage`
-
-### Backend Stack
-- **FastAPI** (Python web framework)
-- **GitHub REST API** (repository ingestion)
-- **IBM Bob** (architectural reasoning and analysis)
-
-### Data Flow
-1. User submits repository URL on landing page.
-2. Frontend navigates to loading page, shows animated progress.
-3. Backend receives analysis request, clones repo, runs structured Bob prompts, scores results.
-4. Frontend polls `/api/analysis/:sessionId` endpoint for progress and results.
-5. On completion, dashboard displays full security intelligence report.
-
----
-
-## API Endpoints
-
-### POST `/api/analysis`
-Start a new analysis session.
-
-**Request:**
-```json
-{ "repo_url": "https://github.com/organization/repository" }
-```
-
-**Response:**
-```json
-{
-  "session_id": "uuid-string",
-  "repo_url": "...",
-  "status": "queued",
-  "created_at": "2025-05-17T..."
-}
-```
-
-### GET `/api/analysis/:sessionId/status`
-Poll for progress.
-
-**Response:**
-```json
-{
-  "session_id": "uuid",
-  "status": "running",
-  "progress": 42,
-  "stage": "Tracing data flows",
-  "log_lines": [...]
-}
-```
-
-### GET `/api/analysis/:sessionId/result`
-Retrieve completed analysis.
-
-**Response:**
-```json
-{
-  "session_id": "uuid",
-  "repo_url": "...",
-  "score": 72,
-  "score_breakdown": {...},
-  "architecture": [...],
-  "entry_points": [...],
-  "data_flows": [...],
-  "privilege_issues": [...],
-  "suggestions": [...],
-  "file_risks": [...]
-}
-```
-
----
-
-## Project Structure
-
-```
-NOESIS/
-├── frontend/              # Next.js frontend
-│   ├── pages/             # Route pages (index, loading, dashboard)
-│   ├── components/        # UI components (ScoreCard, Heatmap, etc.)
-│   ├── lib/               # Utilities and sample fallback data
-│   ├── styles/            # Global CSS
-│   ├── package.json
-│   └── tsconfig.json
-├── backend/               # FastAPI backend
-│   ├── main.py            # App entry point
-│   ├── github_service.py  # GitHub REST API client
-│   ├── bob_service.py     # Bob orchestration
-│   ├── risk_engine.py     # Risk scoring
-│   ├── prompt_templates.py # Bob prompt definitions
-│   ├── schemas.py         # Pydantic models
-│   └── requirements.txt
-├── bob-exports/           # Exported Bob session logs (JSON)
-├── docs/                  # Documentation
-├── .gitignore
-└── README.md
-```
-
----
-
-## Scoring Methodology
-
-The **Exploitability Score** (0–100) is a weighted composite of risk factors:
-
-- **Authentication Risk**: Missing or inconsistent auth decorators
-- **Authorization Risk**: Privilege boundary violations
-- **Input Validation Risk**: Unvalidated data flows to critical sinks
-- **Data Exposure Risk**: Sensitive data handling gaps
-- **Dependency Risk**: Vulnerable or outdated packages
-
-Each factor is normalized to 0–100, then aggregated with weights. A score of 80+ indicates **critical risk**, 60–79 = **high**, 40–59 = **elevated**, <40 = **acceptable**.
-
----
-
-## Bob Integration
-
-NOESIS leverages **IBM Bob** for architectural reasoning:
-
-1. **Repository snapshot** — fetches file tree via GitHub REST API
-2. **Structured prompts** — asks Bob to:
-   - Map architecture and module responsibilities
-   - Identify entry points and external interfaces
-   - Trace data flows from input to storage
-   - Flag privilege boundary violations
-   - Summarize risks and suggest refactors
-3. **Session export** — saves Bob conversation and structured JSON to `bob-exports/`
-
-Each Bob session is timestamped and archived for audit and future re-analysis.
-
-### Run With Local Bob Installed
-
-1. Edit [backend/.env.example](backend/.env.example) into a local .env for backend.
-2. Set Bob mode to CLI and provide the exact command that reads prompt text from stdin and prints JSON.
-3. Start backend and run analysis from frontend.
-
-Recommended environment values:
-- BOB_MODE=cli
-- BOB_CLI_COMMAND=<your bob command>
-
-If your Bob installation exposes HTTP instead of CLI:
-- BOB_MODE=http
-- BOB_API_ENDPOINT=<your Bob endpoint>
-- BOB_API_KEY=<your key if required>
-
----
-
-## Development
-
-### Running Tests (Frontend)
 ```bash
 cd frontend
-npm run lint
 npm run build
 ```
 
-### Adding a New Component
-1. Create file in `frontend/components/`
-2. Export a named function component
-3. Import in relevant page and wire props from `result` object
-
-### Extending Backend
-1. Add routes to `backend/main.py`
-2. Add Pydantic schemas to `schemas.py`
-3. Test locally: `curl -X POST http://localhost:8000/analyze -H "Content-Type: application/json" -d '{"repo_url":"..."}'`
-
----
-
-## Deployment
-
-### Frontend (Vercel recommended)
-```bash
-vercel deploy
-# Set BACKEND_URL environment variable in Vercel project settings
-```
-
-### Backend (Any Node/Python host)
-```bash
-# Railway, Render, Heroku, etc.
-pip install -r requirements.txt
-gunicorn -w 4 -b 0.0.0.0:8000 backend.main:app
-```
-
----
-
-## Known Limitations & Future Work
-
-- **Sample analysis fallback**: If the backend is unavailable, the frontend shows deterministic sample data.
-- **No GitHub authentication**: Public repos only; private repos require GitHub token.
-- **Dependency scanning**: Currently partial; extend with SBOM parsing (CycloneDX, SPDX).
-- **Database persistence**: Sessions are in-memory; add PostgreSQL/MongoDB for production.
-- **Real-time collaboration**: Single-user for now; can add WebSocket for live team reviews.
-
----
-
 ## License
 
-See `LICENSE` file.
-
----
-
-## Questions?
-
-For issues, open a GitHub issue or contact the maintainers.
-
-**Built with ❤️ for security-conscious development teams.**
+See `LICENSE`.
