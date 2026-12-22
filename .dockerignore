@@ -1,0 +1,14 @@
+.git
+.github
+**/.env
+**/__pycache__
+**/*.pyc
+**/node_modules
+**/.test-build
+frontend/dist
+.pytest_cache
+var
+backend/tests
+docs
+benchmarks
+*.zip

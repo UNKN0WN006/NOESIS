@@ -45,7 +45,12 @@ htmlcov/
 # Temporary files
 *.tmp
 *.temp
-docs/
+
 
 # Local analysis/session exports
-bob-exports/
+
+
+# NOESIS 0.4
+var/
+frontend/dist/
+frontend/.test-build/

@@ -1,0 +1,8 @@
+{
+  // Path aliases used by the web client.
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "baseUrl": ".",
+    "paths": { "@/*": ["src/*"] },
+  }
+}

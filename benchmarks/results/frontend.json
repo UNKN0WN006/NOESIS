@@ -1,0 +1,51 @@
+{
+  "machine": {
+    "python": "3.13.18",
+    "platform": "Linux-6.18.44-fc-v1045-x86_64-with-glibc2.39",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.80GHz",
+    "cores": 2,
+    "memory_gb": 7.8
+  },
+  "browser": "Chromium 158.0.8127.88 (headless)",
+  "graph": [
+    {
+      "modules": 200,
+      "edges": 461,
+      "report_bytes": 502513,
+      "open_report_ms": 478,
+      "canvas_frame_median_ms": 1.4,
+      "canvas_frame_max_ms": 4.1,
+      "svg_build_ms": 16,
+      "svg_pan_frame_median_ms": 4.3
+    },
+    {
+      "modules": 999,
+      "edges": 2450,
+      "report_bytes": 2315411,
+      "open_report_ms": 610,
+      "canvas_frame_median_ms": 5.3,
+      "canvas_frame_max_ms": 12.8,
+      "svg_build_ms": 89.2,
+      "svg_pan_frame_median_ms": 15.9
+    },
+    {
+      "modules": 2998,
+      "edges": 7474,
+      "report_bytes": 6847068,
+      "open_report_ms": 1552,
+      "canvas_frame_median_ms": 9.7,
+      "canvas_frame_max_ms": 26.6,
+      "svg_build_ms": 185.2,
+      "svg_pan_frame_median_ms": 48.1
+    }
+  ],
+  "tree": {
+    "files": 50010,
+    "report_bytes": 10711521,
+    "open_report_ms": 2620,
+    "virtual_scroll_ms": 1.9,
+    "virtual_dom_elements": 50,
+    "naive_render_ms": 1327.3,
+    "naive_dom_elements": 100020
+  }
+}

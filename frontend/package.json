@@ -1,25 +1,16 @@
 {
-  "name": "noesis-frontend",
+  "name": "noesis-workbench",
   "private": true,
-  "version": "0.3.2",
+  "version": "0.5.0",
+  "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
-  },
-  "dependencies": {
-    "next": "14.2.30",
-    "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "node scripts/test.mjs"
   },
   "devDependencies": {
-    "@types/node": "^22.15.18",
-    "@types/react": "^18.3.23",
-    "@types/react-dom": "^18.3.7",
-    "autoprefixer": "^10.4.21",
-    "postcss": "^8.5.3",
-    "tailwindcss": "^3.4.17",
-    "typescript": "^5.8.3"
+    "typescript": "5.8.3",
+    "@types/node": "25.1.0"
   }
 }
