@@ -1,5 +1,41 @@
 # NOESIS releases
 
+## v0.5.0 — Correctness and release polish
+
+- Coverage-aware evidence comparison with occurrence counts; missing evidence is not automatically resolved.
+- Preserve identical-content module identities; share parse/download work by content.
+- Handle singleton self-loops and exact memory-budgeted reachability.
+- Lexer regression coverage, refined graph and tree, treemap palette, on-demand source context, and fixture launch.
+- Preserve Oracle and command 42.
+- Local-only live service; isolated fixture-only demo.
+- Pinned dependencies, native ESM build, CI workflow and container recipe.
+- Five benchmark shapes, fresh fixture screenshots, expanded regression tests.
+- Historical exports excluded; original v0.4 archive remains unchanged.
+
+See `VALIDATION.md` for actual checks and unverified deployment steps.
+
+## v0.4.0: Workbench rework
+
+- Backend restructured into a package (`ingestion`, `analysis`, `persistence`,
+  `integrations`, `api`) on Starlette; v0.3 endpoints and result fields kept.
+- Python parsed with the standard-library AST; JavaScript and TypeScript with a
+  token-level lexer; other languages with labelled line patterns.
+- Import graph with iterative Tarjan SCC, condensation, layered layout and
+  per-module transitive dependent counts.
+- Dependency-impact queries, inverted-index search, scan comparison.
+- Budgeted file selection (lazy greedy), bounded concurrent downloads, retry and
+  rate-limit policy, blob integrity checks, cancellation.
+- SQLite sessions with recovery and expiry; parse cache keyed by blob SHA.
+- One redaction function applied to evidence, logs, errors, the Bob prompt and
+  exports.
+- `dependency_risk` reported as not assessed instead of a constant; review
+  paths no longer described as runtime paths.
+- Next.js frontend replaced by a TypeScript workbench served by the backend:
+  three panes, canvas dependency graph, squarified treemap, evidence table,
+  impact, outline, comparison, command palette, engine status bar.
+- Test suites (pytest, node:test, Playwright) and reproducible benchmarks.
+- See `REWORK.md` for the audit that motivated each change.
+
 ## v0.3.2 — Workstation polish
 
 - Added sticky report navigation and anchor offsets for long review sessions.

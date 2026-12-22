@@ -1,0 +1,199 @@
+{
+  "python": "3.13.5",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 9V74 80-Core Processor",
+  "runs": 3,
+  "seed": "0xC0FFEE",
+  "results": [
+    {
+      "shape": "sparse DAG",
+      "nodes": 1000,
+      "edges": 2994,
+      "components": 1000,
+      "scc": {
+        "median_ms": 0.822,
+        "peak_mib": 0.138
+      },
+      "default": {
+        "median_ms": 0.975,
+        "peak_mib": 0.138
+      },
+      "bounded": {
+        "median_ms": 0.439,
+        "peak_mib": 0.138
+      },
+      "bounded_width": 1000
+    },
+    {
+      "shape": "long chain",
+      "nodes": 1000,
+      "edges": 999,
+      "components": 1000,
+      "scc": {
+        "median_ms": 0.453,
+        "peak_mib": 0.134
+      },
+      "default": {
+        "median_ms": 0.394,
+        "peak_mib": 0.216
+      },
+      "bounded": {
+        "median_ms": 0.314,
+        "peak_mib": 0.216
+      },
+      "bounded_width": 1000
+    },
+    {
+      "shape": "disconnected",
+      "nodes": 1000,
+      "edges": 0,
+      "components": 1000,
+      "scc": {
+        "median_ms": 0.307,
+        "peak_mib": 0.157
+      },
+      "default": {
+        "median_ms": 0.231,
+        "peak_mib": 0.112
+      },
+      "bounded": {
+        "median_ms": 0.229,
+        "peak_mib": 0.112
+      },
+      "bounded_width": 1000
+    },
+    {
+      "shape": "one large SCC",
+      "nodes": 1000,
+      "edges": 1000,
+      "components": 1,
+      "scc": {
+        "median_ms": 0.411,
+        "peak_mib": 0.062
+      },
+      "default": {
+        "median_ms": 0.127,
+        "peak_mib": 0.039
+      },
+      "bounded": {
+        "median_ms": 0.13,
+        "peak_mib": 0.039
+      },
+      "bounded_width": 1000
+    },
+    {
+      "shape": "many small SCCs",
+      "nodes": 1000,
+      "edges": 1199,
+      "components": 200,
+      "scc": {
+        "median_ms": 0.456,
+        "peak_mib": 0.066
+      },
+      "default": {
+        "median_ms": 0.172,
+        "peak_mib": 0.068
+      },
+      "bounded": {
+        "median_ms": 0.17,
+        "peak_mib": 0.068
+      },
+      "bounded_width": 1000
+    },
+    {
+      "shape": "sparse DAG",
+      "nodes": 10000,
+      "edges": 29994,
+      "components": 10000,
+      "scc": {
+        "median_ms": 10.694,
+        "peak_mib": 1.527
+      },
+      "default": {
+        "median_ms": 26.391,
+        "peak_mib": 8.664
+      },
+      "bounded": {
+        "median_ms": 48.715,
+        "peak_mib": 1.093
+      },
+      "bounded_width": 1020
+    },
+    {
+      "shape": "long chain",
+      "nodes": 10000,
+      "edges": 9999,
+      "components": 10000,
+      "scc": {
+        "median_ms": 5.234,
+        "peak_mib": 1.55
+      },
+      "default": {
+        "median_ms": 11.395,
+        "peak_mib": 13.731
+      },
+      "bounded": {
+        "median_ms": 23.861,
+        "peak_mib": 2.065
+      },
+      "bounded_width": 1020
+    },
+    {
+      "shape": "disconnected",
+      "nodes": 10000,
+      "edges": 0,
+      "components": 10000,
+      "scc": {
+        "median_ms": 5.126,
+        "peak_mib": 1.74
+      },
+      "default": {
+        "median_ms": 7.632,
+        "peak_mib": 6.84
+      },
+      "bounded": {
+        "median_ms": 16.851,
+        "peak_mib": 0.32
+      },
+      "bounded_width": 1020
+    },
+    {
+      "shape": "one large SCC",
+      "nodes": 10000,
+      "edges": 10000,
+      "components": 1,
+      "scc": {
+        "median_ms": 5.621,
+        "peak_mib": 1.116
+      },
+      "default": {
+        "median_ms": 2.117,
+        "peak_mib": 0.388
+      },
+      "bounded": {
+        "median_ms": 2.809,
+        "peak_mib": 0.388
+      },
+      "bounded_width": 10000
+    },
+    {
+      "shape": "many small SCCs",
+      "nodes": 10000,
+      "edges": 11999,
+      "components": 2000,
+      "scc": {
+        "median_ms": 6.928,
+        "peak_mib": 0.767
+      },
+      "default": {
+        "median_ms": 4.306,
+        "peak_mib": 3.05
+      },
+      "bounded": {
+        "median_ms": 3.974,
+        "peak_mib": 2.01
+      },
+      "bounded_width": 7320
+    }
+  ]
+}

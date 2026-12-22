@@ -1,0 +1,22 @@
+# Fixture-only deployment; no live tokens or repository volumes are mounted.
+services:
+  noesis:
+    build: .
+    ports:
+      - '127.0.0.1:8000:8000'
+    environment:
+      NOESIS_DEMO_MODE: 'true'
+      HOST: '0.0.0.0'
+      BOB_MODE: local
+      GITHUB_TOKEN: ''
+      NOESIS_MAX_CONCURRENT_SCANS: '1'
+      NOESIS_MAX_STORED_SCANS: '30'
+      NOESIS_SCAN_TTL_HOURS: '1'
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
